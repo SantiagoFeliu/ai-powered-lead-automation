@@ -1,21 +1,33 @@
-import argparse, csv, json
+import argparse, csv, json, sys
 from pathlib import Path
-from .core import Store, import_file
+from .core import Store, import_file, ValidationError, Lead
+from .ai import OllamaProvider, AIProviderError
 
-def main():
- p=argparse.ArgumentParser(prog="leadflow", description="Local-first lead workflow; external outreach is never performed."); p.add_argument("--db",default="leadflow.db")
- s=p.add_subparsers(dest="cmd",required=True); a=s.add_parser("import"); a.add_argument("file"); s.add_parser("score")
- e=s.add_parser("export"); e.add_argument("--out",default="leads.csv"); r=s.add_parser("request-approval"); r.add_argument("lead_id"); r.add_argument("--action",choices=["export","external_contact"],required=True)
- d=s.add_parser("decide"); d.add_argument("approval_id"); d.add_argument("--approve",action="store_true"); d.add_argument("--approver",required=True)
- args=p.parse_args(); store=Store(args.db)
+def main() -> int:
+ p=argparse.ArgumentParser(prog='leadflow',description='Local-first lead workflow; external outreach is never performed.'); p.add_argument('--db',default='leadflow.db'); p.add_argument('--debug',action='store_true')
+ s=p.add_subparsers(dest='cmd',required=True); a=s.add_parser('import'); a.add_argument('file'); s.add_parser('score'); ai=s.add_parser('ai-score'); ai.add_argument('--model'); ai.add_argument('--timeout',type=float,default=30)
+ e=s.add_parser('export'); e.add_argument('--out',default='leads.csv'); r=s.add_parser('request-approval'); r.add_argument('lead_id'); r.add_argument('--action',choices=['export','external_contact'],required=True)
+ d=s.add_parser('decide'); d.add_argument('approval_id'); d.add_argument('--approve',action='store_true'); d.add_argument('--approver',required=True); args=p.parse_args()
+ try: store=Store(args.db)
+ except (OSError,PermissionError) as exc: print(f'error: cannot open database: {exc}',file=sys.stderr); return 2
  try:
-  if args.cmd=="import": print(json.dumps(dict(zip(("added","duplicates"),import_file(store,args.file)))))
-  elif args.cmd=="score": print(json.dumps({"scored":store.score_all()}))
-  elif args.cmd=="export":
-   rows=store.export(); out=Path(args.out); out.parent.mkdir(parents=True,exist_ok=True)
-   with out.open("w",newline="",encoding="utf-8") as f: csv.DictWriter(f,fieldnames=rows[0].keys() if rows else ["id"]).writeheader(); (csv.DictWriter(f,fieldnames=rows[0].keys()).writerows(rows) if rows else None)
-   print(json.dumps({"exported":len(rows),"path":str(out)}))
-  elif args.cmd=="request-approval": print(json.dumps({"approval_id":store.request_approval(args.lead_id,args.action)}))
-  else: store.decide(args.approval_id,args.approve,args.approver); print(json.dumps({"approved":args.approve}))
+  if args.cmd=='import': print(json.dumps(dict(zip(('added','duplicates'),import_file(store,args.file)))))
+  elif args.cmd=='score': print(json.dumps({'scored':store.score_all()}))
+  elif args.cmd=='ai-score':
+   results=[]; provider=OllamaProvider(args.model,timeout=args.timeout)
+   for row in store.db.execute('SELECT * FROM leads'):
+    result=provider.classify(Lead(row['company'],row['contact_name'],row['email'],row['website'],row['source'])); store.db.execute("UPDATE leads SET tier=?,status='AI_REVIEW' WHERE id=?",(result.tier,row['id'])); store.event(row['id'],'SCORED',result.__dict__,'ai'); results.append(result.__dict__)
+   store.db.commit(); print(json.dumps({'provider':'ollama','results':results}))
+  elif args.cmd=='export':
+   rows=store.export(); out=Path(args.out); out.parent.mkdir(parents=True,exist_ok=True); fields=list(rows[0].keys()) if rows else ['id']
+   with out.open('w',newline='',encoding='utf-8') as f: w=csv.DictWriter(f,fieldnames=fields); w.writeheader(); w.writerows(rows)
+   print(json.dumps({'exported':len(rows),'path':str(out)}))
+  elif args.cmd=='request-approval': print(json.dumps({'approval_id':store.request_approval(args.lead_id,args.action)}))
+  else: store.decide(args.approval_id,args.approve,args.approver); print(json.dumps({'approved':args.approve}))
+ except (ValidationError,AIProviderError,FileNotFoundError,json.JSONDecodeError,csv.Error,OSError) as exc:
+  print(f'error: {exc}',file=sys.stderr)
+  if args.debug: raise
+  return 2
  finally: store.close()
-if __name__ == "__main__": main()
+ return 0
+if __name__=='__main__': raise SystemExit(main())
