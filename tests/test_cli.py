@@ -148,3 +148,25 @@ def test_export_cleans_temp_on_publish_failure(tmp_path):
     assert not list(tmp_path.glob(".leadflow-*.tmp"))
     with sqlite3.connect(db) as conn:
         assert conn.execute("SELECT consumed_at FROM approvals WHERE id=?",(approval,)).fetchone()[0] is None
+
+
+def test_malformed_ai_tier_is_controlled():
+    import pytest
+    from leadflow.ai import _validate, AIResponseError
+    for tier in ([], {}, None, 1):
+        with pytest.raises(AIResponseError):
+            _validate({"tier": tier, "rationale": "Valid rationale."}, "ollama", "m")
+
+
+def test_invalid_company_and_email_types(tmp_path):
+    import pytest
+    from leadflow.core import validate_lead, ValidationError
+    for row in ({"company": None}, {"company": []}, {"company": "Acme", "email": None}):
+        with pytest.raises(ValidationError):
+            validate_lead(row)
+
+
+def test_invalid_utf8_import_is_controlled(tmp_path):
+    data = tmp_path / "bad.csv"
+    data.write_bytes(b"company\n\xff\n")
+    assert _run(tmp_path / "x.db", "import", str(data)) == 2
