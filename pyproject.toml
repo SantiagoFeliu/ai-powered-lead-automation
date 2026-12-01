@@ -16,5 +16,8 @@ classifiers = ["Programming Language :: Python :: 3", "License :: OSI Approved :
 [project.scripts]
 leadflow = "leadflow.cli:main"
 
+[project.optional-dependencies]
+dev = ["pytest==9.2.0"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]

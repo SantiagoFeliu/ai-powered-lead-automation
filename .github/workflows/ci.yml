@@ -8,9 +8,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
-      - run: python -m pip install . pytest
+      - run: python -m pip install ".[dev]"
       - run: python -m pytest -q
       - run: python -m compileall -q src
       - name: Secret scan
-        uses: trufflesecurity/trufflehog@main
+        uses: trufflesecurity/trufflehog@2a1648e2d96364db6120a2d4728175bfe5135089
         with: {path: ./, base: "", head: HEAD}
