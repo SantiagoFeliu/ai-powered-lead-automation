@@ -1,4 +1,4 @@
-import argparse, csv, json, sqlite3, sys
+import argparse, csv, json, os, sqlite3, sys
 from pathlib import Path
 from .core import Store, import_file, ValidationError, Lead
 from .ai import OllamaProvider, AIProviderError
@@ -23,9 +23,19 @@ def main() -> int:
    # Read-only validation first: only the leads these specific approvals cover are ever selected.
    rows,approval_ids=store.validate_export_approvals(args.approval_ids,args.approver)
    out=Path(args.out); out.parent.mkdir(parents=True,exist_ok=True); fields=list(rows[0].keys()) if rows else ['id']
-   with out.open('w',newline='',encoding='utf-8') as f: w=csv.DictWriter(f,fieldnames=fields); w.writeheader(); w.writerows(rows)
-   # Approvals are only burned once the file has actually been written to disk.
-   store.consume_export_approvals(approval_ids,args.approver)
+   # Write to a temp file in the same directory, then atomically replace the target: a crash or
+   # concurrent reader mid-write can never see a truncated/partial CSV at the final path.
+   tmp=out.with_name(out.name+f'.{os.getpid()}.tmp')
+   with tmp.open('w',newline='',encoding='utf-8') as f: w=csv.DictWriter(f,fieldnames=fields); w.writeheader(); w.writerows(rows)
+   os.replace(tmp,out)
+   try:
+    # Approvals are only burned once the file has actually been written to disk.
+    store.consume_export_approvals(approval_ids,args.approver)
+   except Exception:
+    # The approval was never actually authorized to hit disk this time (it was already consumed or
+    # changed concurrently), so a reported failure must not leave an exported file behind either.
+    out.unlink(missing_ok=True)
+    raise
    print(json.dumps({'exported':len(rows),'path':str(out)}))
   elif args.cmd=='request-approval': print(json.dumps({'approval_id':store.request_approval(args.lead_id,args.action)}))
   else: store.decide(args.approval_id,args.approve,args.approver); print(json.dumps({'approved':args.approve}))

@@ -64,6 +64,33 @@ def test_cli_export_does_not_consume_approval_on_write_failure(tmp_path):
     assert _run(db, "export", "--approval-id", approval, "--approver", "alice", "--out", str(good_out)) == 0
     assert good_out.exists()
 
+# Independent-audit regression test (Gemini review of PR #1): a concurrent consumer winning the race
+# right after validation (but before our own consume_export_approvals call) must not leave a CSV file on
+# disk next to a reported error -- a failed command must leave no artifact behind, exactly as a failed
+# write must not burn the approval (the test above). We simulate the race by patching Store.export (the
+# read used inside validation) to sneak in a concurrent consumption of the very approval being exported.
+def test_cli_export_leaves_no_file_when_consume_loses_a_race(tmp_path):
+    import leadflow.core as core
+    db = tmp_path/"x.db"; data = tmp_path/"x.json"
+    data.write_text(json.dumps([{"company":"Acme"}]))
+    _run(db, "import", str(data))
+    ident = sqlite3.connect(db).execute("select id from leads").fetchone()[0]
+    _run(db, "request-approval", ident, "--action", "export")
+    approval = sqlite3.connect(db).execute("select id from approvals").fetchone()[0]
+    _run(db, "decide", approval, "--approve", "--approver", "alice")
+    out = tmp_path/"race.csv"
+    orig_export = core.Store.export
+    def racy_export(self, lead_ids=None):
+        result = orig_export(self, lead_ids)
+        self.db.execute("UPDATE approvals SET consumed_at=? WHERE id=?", (core.utcnow(), approval))
+        self.db.commit()
+        return result
+    with patch.object(core.Store, "export", racy_export):
+        assert _run(db, "export", "--approval-id", approval, "--approver", "alice", "--out", str(out)) == 2
+    assert not out.exists(), "a reported export failure must never leave a file on disk"
+    # no stray .tmp file left behind either
+    assert list(tmp_path.glob("race.csv.*.tmp")) == []
+
 def test_cli_commands_and_remote_success(tmp_path):
     from leadflow.ai import RemoteJSONProvider, AIResult
     db = tmp_path/"x.db"; data = tmp_path/"x.json"

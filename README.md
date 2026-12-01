@@ -16,7 +16,7 @@
 | Unclear prioritization | Explainable HOT / WARM / COLD baseline scoring |
 | Lost accountability | Immutable-style event log and per-lead, one-time, expiring approval |
 | Vendor and data lock-in | Local SQLite storage and CSV/JSON interoperability |
-| Unsafe automation | No research, messaging, CRM write, or network activity is implemented |
+| Unsafe automation | No research, messaging, or CRM write is implemented; the only network activity is an opt-in call to your own local Ollama (or an explicitly configured HTTPS adapter) |
 
 ## Quick start
 

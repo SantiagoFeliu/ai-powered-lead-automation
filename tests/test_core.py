@@ -1,5 +1,5 @@
 import sqlite3
-from leadflow.core import Store, ValidationError, import_file, score, Lead
+from leadflow.core import Store, ValidationError, import_file, score, Lead, utcnow
 
 def test_validation_dedupe_score_and_audit(tmp_path):
  s=Store(tmp_path/"x.db"); lead={"company":"Acme","email":"a@example.test","website":"https://acme.example.test","contact_name":"Ana"}
@@ -54,6 +54,40 @@ def test_approval_is_not_consumed_unless_export_actually_succeeds(tmp_path):
  try: s.validate_export_approvals([approval],"alice"); assert False
  except ValidationError: pass
 
+# Independent-audit regression test (Gemini review of PR #1): consume_export_approvals only checked
+# id + approver + consumed_at IS NULL, not expiry/action/approved -- so an approval that expired, or was
+# never actually approved, could still be marked consumed between validation and consumption. Here we
+# validate successfully, let the approval expire in the meantime (simulating a very slow write), and
+# confirm consume now refuses it instead of silently accepting a stale approval.
+def test_consume_rechecks_expiry_not_just_identity(tmp_path):
+ s=Store(tmp_path/"x.db"); ident,_=s.add({"company":"Acme"})
+ approval=s.request_approval(ident,"export",ttl_seconds=1); s.decide(approval,True,"alice")
+ rows,ids=s.validate_export_approvals([approval],"alice")
+ assert len(rows)==1
+ s.db.execute("UPDATE approvals SET expires_at=datetime('now','-1 second') WHERE id=?",(approval,)); s.db.commit()
+ try: s.consume_export_approvals(ids,"alice"); assert False
+ except ValidationError: pass
+ assert s.db.execute("select consumed_at from approvals where id=?",(approval,)).fetchone()[0] is None
+
+# Independent-audit regression test: if one approval in a multi-approval consume batch fails (expired,
+# already consumed, revoked), none of the OTHERS in the same call may end up persisted as consumed
+# either -- the whole batch must be all-or-nothing on disk, not just in the Python call stack.
+def test_consume_batch_is_all_or_nothing_on_disk(tmp_path):
+ s=Store(tmp_path/"x.db")
+ a_id,_=s.add({"company":"Acme"}); b_id,_=s.add({"company":"Beta"})
+ app_a=s.request_approval(a_id,"export"); app_b=s.request_approval(b_id,"export")
+ s.decide(app_a,True,"alice"); s.decide(app_b,True,"alice")
+ s.validate_export_approvals([app_a,app_b],"alice")
+ # Sabotage app_b so it fails mid-batch, after app_a would already have been updated in-process.
+ s.db.execute("UPDATE approvals SET consumed_at=? WHERE id=?",(utcnow(),app_b)); s.db.commit()
+ try: s.consume_export_approvals([app_a,app_b],"alice"); assert False
+ except ValidationError: pass
+ s.close()
+ # Reopen a FRESH connection to the same file: anything left uncommitted must not be on disk.
+ fresh=sqlite3.connect(tmp_path/"x.db")
+ assert fresh.execute("select consumed_at from approvals where id=?",(app_a,)).fetchone()[0] is None, \
+  "a failure partway through a consume batch must not leave earlier approvals persisted as consumed"
+
 def test_csv_formula_neutralized_only_on_export(tmp_path):
  s=Store(tmp_path/"x.db"); ident,_=s.add({"company":"=SUM(1,1)"}); approval=s.request_approval(ident,"export"); s.decide(approval,True,"alice")
  rows,_=s.validate_export_approvals([approval],"alice"); assert rows[0]["company"].startswith("'")
@@ -103,3 +137,21 @@ def test_migration_backfills_expiry_for_legacy_approvals(tmp_path):
  s.decide("A1", True, "alice")
  row = s.db.execute("select approved from approvals where id='A1'").fetchone()
  assert row["approved"] == 1
+
+# Independent-audit regression test: the migration step used a blanket `except sqlite3.OperationalError:
+# pass` around every ALTER TABLE, which would silently swallow a real schema problem (not just "column
+# already exists"). Here we force a DIFFERENT OperationalError and confirm it now propagates instead of
+# being hidden.
+def test_migration_does_not_silently_swallow_unrelated_schema_errors(tmp_path, monkeypatch):
+ path = tmp_path/"broken.db"
+ class FlakyConnection(sqlite3.Connection):
+  def execute(self, sql, *a, **kw):
+   if sql.startswith("ALTER TABLE leads ADD COLUMN deterministic_tier"):
+    raise sqlite3.OperationalError("disk I/O error")
+   return super().execute(sql, *a, **kw)
+ real_connect = sqlite3.connect
+ monkeypatch.setattr(sqlite3, "connect", lambda *a, **kw: real_connect(path, factory=FlakyConnection))
+ try:
+  Store(path); assert False, "an unrelated OperationalError must not be silently swallowed"
+ except ValidationError as exc:
+  assert "disk I/O error" in str(exc)

@@ -1,6 +1,27 @@
 # Changelog
 
-## 0.3.0 - 2026-12-01
+## 0.3.0 - 2026-12-01 (second pass: independent review findings on PR #1)
+- Fixed: `consume_export_approvals` only re-checked identity (id + approver + not-yet-consumed), not
+  expiry, `action`, or `approved` — an approval could in principle be consumed after expiring between
+  validation and consumption. It now re-checks everything `validate_export_approvals` checked.
+- Fixed: a failure partway through a multi-approval consume batch could, in principle, leave earlier
+  approvals in that same batch persisted as consumed with later ones not. The batch is now wrapped in an
+  explicit rollback-on-failure, verified by reopening a fresh connection to confirm nothing partial
+  reaches disk.
+- Fixed: a race between validation and consumption (another process consuming the same approval first)
+  left a written CSV file on disk even though the command reported an error. The CLI now writes to a
+  temp file and atomically replaces the target only once the whole operation has fully succeeded, and
+  deletes the file if consumption is refused afterward — a reported failure never leaves an artifact.
+- Fixed: the database migration step swallowed *every* `sqlite3.OperationalError` from its `ALTER TABLE`
+  statements, not just "duplicate column name" (the one expected, ignorable outcome on a second run); a
+  genuine schema or I/O problem could have been silently hidden. It now re-raises anything else.
+- Fixed: the README's "What it solves" table claimed no network activity is implemented, which was false
+  — the AI adapter makes real local HTTP calls to Ollama by design, as documented two sections later in
+  the same file. Corrected.
+- Added regression tests for each of the above, including one that reopens a fresh SQLite connection to
+  verify nothing partial was actually committed to disk, not merely that an exception was raised.
+
+## 0.3.0 - 2026-12-01 (first pass: v0.2.1 audit findings)
 - Fixed: `Store` crashed with an uncaught `sqlite3.OperationalError` (not an `OSError` subclass) when the
   database file could not be opened; it now fails with a controlled, catchable error everywhere the CLI
   touches the database.

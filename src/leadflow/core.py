@@ -72,13 +72,17 @@ class Store:
             """)
             self.db.execute("PRAGMA busy_timeout=5000")
             self.db.execute("PRAGMA journal_mode=WAL")
-            # Migrate databases created by v0.2.0 / v0.2.1 without losing existing rows.
+            # Migrate databases created by v0.2.0 / v0.2.1 without losing existing rows. Only "duplicate
+            # column name" is an expected, ignorable outcome (column already added by a previous run);
+            # any other OperationalError (disk I/O, a locked file, corruption) must not be swallowed.
             for col, typ in [("deterministic_tier","TEXT"),("deterministic_score","INTEGER"),("ai_tier","TEXT"),("ai_rationale","TEXT"),("ai_provider","TEXT"),("ai_model","TEXT")]:
                 try: self.db.execute(f"ALTER TABLE leads ADD COLUMN {col} {typ}")
-                except sqlite3.OperationalError: pass
+                except sqlite3.OperationalError as exc:
+                    if "duplicate column name" not in str(exc): raise
             for col, typ in [("scope","TEXT NOT NULL DEFAULT 'internal'"),("expires_at","TEXT"),("consumed_at","TEXT")]:
                 try: self.db.execute(f"ALTER TABLE approvals ADD COLUMN {col} {typ}")
-                except sqlite3.OperationalError: pass
+                except sqlite3.OperationalError as exc:
+                    if "duplicate column name" not in str(exc): raise
             # v0.2.0/v0.2.1 approvals had no expiry. Backfill relative to *now* (not created_at, which may
             # be long past) so a pending approval isn't instantly re-expired by the very migration meant
             # to unlock it; this grants one more day to decide, starting from the upgrade.
@@ -158,13 +162,24 @@ class Store:
 
     def consume_export_approvals(self, approval_ids: list[str], approver: str) -> None:
         """Marks approvals consumed. Call this ONLY after the export has actually been written; an export
-        that fails to reach disk must never burn the one-time approval."""
+        that fails to reach disk must never burn the one-time approval. Re-checks the same conditions
+        validate_export_approvals checked (action, approved, approver, expiry) rather than trusting that
+        nothing changed in between -- so a race against a decision reversal or expiry can't slip through.
+        Nothing is committed until every approval in the batch succeeds: if any fails, every change made
+        so far in this call is rolled back, so a partial batch never leaves some approvals consumed and
+        others not."""
         now = utcnow()
-        for aid in approval_ids:
-            cur = self.db.execute("UPDATE approvals SET consumed_at=? WHERE id=? AND approver=? AND consumed_at IS NULL", (now, aid, approver))
-            if cur.rowcount != 1: raise ValidationError(f"approval {aid} was already consumed or changed concurrently")
-            row = self.db.execute("SELECT lead_id FROM approvals WHERE id=?", (aid,)).fetchone()
-            self.event(row["lead_id"], "EXPORT", {"approval_id": aid}, approver)
+        try:
+            for aid in approval_ids:
+                cur = self.db.execute(
+                    "UPDATE approvals SET consumed_at=? WHERE id=? AND approver=? AND action='export' AND approved=1 AND consumed_at IS NULL AND datetime(expires_at)>datetime('now')",
+                    (now, aid, approver))
+                if cur.rowcount != 1: raise ValidationError(f"approval {aid} was already consumed, expired, or changed concurrently")
+                row = self.db.execute("SELECT lead_id FROM approvals WHERE id=?", (aid,)).fetchone()
+                self.event(row["lead_id"], "EXPORT", {"approval_id": aid}, approver)
+        except Exception:
+            self.db.rollback()
+            raise
         self.db.commit()
 
     def close(self):
