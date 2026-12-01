@@ -35,7 +35,7 @@ def _post_json(url: str, payload: bytes, headers: dict[str, str], timeout: float
 def _validate(obj: object, provider: str, model: str) -> AIResult:
     if not isinstance(obj, dict) or set(obj) != {"tier", "rationale"}: raise AIResponseError("AI response must contain only tier and rationale")
     tier, rationale = obj["tier"], obj["rationale"]
-    if tier not in {"HOT", "WARM", "COLD"} or not isinstance(rationale, str) or not (10 <= len(rationale) <= 500): raise AIResponseError("AI response has invalid tier or rationale")
+    if not isinstance(tier, str) or tier not in {"HOT", "WARM", "COLD"} or not isinstance(rationale, str) or not (10 <= len(rationale) <= 500): raise AIResponseError("AI response has invalid tier or rationale")
     return AIResult(tier, rationale, provider, model)
 
 def _prompt(lead: Lead) -> str:
@@ -50,7 +50,7 @@ class OllamaProvider:
         payload=json.dumps({"model":self.model,"prompt":_prompt(lead),"stream":False,"format":"json"}).encode()
         try:
             raw=json.loads(_post_json(self.endpoint+"/api/generate",payload,{"Content-Type":"application/json"},self.timeout))
-        except (error.URLError, TimeoutError, socket.timeout, json.JSONDecodeError) as exc: raise AIProviderError(f"Ollama unavailable or timed out: {exc}") from exc
+        except (error.URLError, TimeoutError, socket.timeout, UnicodeDecodeError, json.JSONDecodeError) as exc: raise AIProviderError(f"Ollama unavailable or timed out: {exc}") from exc
         try: obj=json.loads(raw["response"])
         except (KeyError,TypeError,json.JSONDecodeError) as exc: raise AIResponseError("Ollama returned invalid JSON") from exc
         return _validate(obj,"ollama",self.model)
@@ -64,5 +64,5 @@ class RemoteJSONProvider:
         payload=json.dumps({"model":self.model,"input":_prompt(lead)}).encode()
         try:
             obj=json.loads(_post_json(self.endpoint,payload,{"Content-Type":"application/json","Authorization":"Bearer "+self.api_key},self.timeout))
-        except (error.URLError,TimeoutError,socket.timeout,json.JSONDecodeError) as exc: raise AIProviderError(f"remote provider unavailable or timed out: {exc}") from exc
+        except (error.URLError,TimeoutError,socket.timeout,UnicodeDecodeError,json.JSONDecodeError) as exc: raise AIProviderError(f"remote provider unavailable or timed out: {exc}") from exc
         return _validate(obj,"remote",self.model)
