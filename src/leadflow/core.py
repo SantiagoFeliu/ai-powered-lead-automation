@@ -32,8 +32,11 @@ def fingerprint(company: str, email: str, website: str) -> str:
     return hashlib.sha256(value.encode()).hexdigest()
 
 def validate_lead(raw: dict[str, Any]) -> Lead:
-    company = str(raw.get("company", "")).strip()
-    email = str(raw.get("email", "")).strip().lower()
+    company = raw.get("company", "")
+    email = raw.get("email", "")
+    if not isinstance(company, str) or not isinstance(email, str): raise ValidationError("company and email must be text")
+    company = company.strip()
+    email = email.strip().lower()
     if not company: raise ValidationError("company is required")
     if email and not EMAIL.fullmatch(email): raise ValidationError("email is not valid")
     contact = raw.get("contact_name", ""); website = raw.get("website", ""); source = raw.get("source", "manual")
@@ -177,10 +180,10 @@ class Store:
                 if cur.rowcount != 1: raise ValidationError(f"approval {aid} was already consumed, expired, or changed concurrently")
                 row = self.db.execute("SELECT lead_id FROM approvals WHERE id=?", (aid,)).fetchone()
                 self.event(row["lead_id"], "EXPORT", {"approval_id": aid}, approver)
+            self.db.commit()
         except Exception:
             self.db.rollback()
             raise
-        self.db.commit()
 
     def close(self):
         try: self.db.close()
