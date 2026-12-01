@@ -25,7 +25,9 @@ python -m pip install . pytest
 leadflow --db demo.db import examples/synthetic_leads.csv
 leadflow --db demo.db score
 leadflow --db demo.db ai-score --model qwen2.5:1.5b
-leadflow --db demo.db export --out output/leads.csv
+leadflow --db demo.db request-approval <lead-id> --action export
+leadflow --db demo.db decide <approval-id> --approve --approver reviewer
+leadflow --db demo.db export --approval-id <approval-id> --approver reviewer --out output/leads.csv
 ```
 
 Expected import: `{"added": 2, "duplicates": 1}`. The included dataset is synthetic and safe to use for a demonstration.
@@ -37,7 +39,7 @@ Expected import: `{"added": 2, "duplicates": 1}`. The included dataset is synthe
 3. Score locally: website (25), email (25), contact name (20), optional authorized fit evidence (up to 30).
 4. Optionally call Ollama locally for a separate structured HOT/WARM/COLD result and rationale. The provider and model are recorded in the audit event; invalid responses, timeouts, and connection failures are errors, not silent fallbacks.
 5. Review results and create an explicit approval record for a future export/contact workflow.
-6. Export locally. **An approved record never sends a message.**
+6. Export locally only with a non-expired, single-use human approval. **An approved record never sends a message.**
 
 See [the public architecture](docs/architecture.md).
 

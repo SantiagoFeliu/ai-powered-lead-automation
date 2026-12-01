@@ -8,3 +8,5 @@ LeadFlow performs no network research, email delivery, CRM mutation, or external
 
 ## Supply chain
 The runtime uses Python standard library only. Pin and review any dependency before adding it; never commit secrets. Run `python -m pip install .` and `python -m pytest` before release.
+
+Exports require a named, time-limited, single-use approval and spreadsheet formulas are neutralized only in the exported representation; stored values are not changed. Ollama is loopback-only. Remote adapters require explicit HTTPS authorization and are not enabled by default.

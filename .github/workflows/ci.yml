@@ -3,13 +3,15 @@ on: [push, pull_request]
 permissions: {contents: read}
 jobs:
   test:
+    strategy: {matrix: {python-version: ["3.11", "3.12", "3.13"]}}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
-        with: {python-version: "3.12"}
+        with: {python-version: "${{ matrix.python-version }}"}
       - run: python -m pip install ".[dev]"
       - run: python -m pytest -q
+      - run: python -m pytest --cov=leadflow --cov-branch --cov-fail-under=90
       - run: python -m compileall -q src
       - name: Secret scan
         uses: trufflesecurity/trufflehog@2a1648e2d96364db6120a2d4728175bfe5135089
