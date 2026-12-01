@@ -45,7 +45,7 @@ Exporting more than one lead in the same file means requesting and deciding one 
 3. Score locally and deterministically: website (15 pts), email (10 pts), contact name (10 pts), plus optional authorized fit evidence (up to 30 pts) and intent evidence (up to 35 pts) supplied by your own integration — never by the AI adapter. 70+ is HOT, 40+ is WARM, otherwise COLD. A bare import with none of the optional evidence tops out at 35 (COLD) by design: the deterministic score never guesses at a sale.
 4. Optionally call Ollama locally for a separate structured HOT/WARM/COLD result and rationale, recorded alongside — never in place of — the deterministic score. The provider and model are recorded in the audit event. Invalid responses, oversized responses, timeouts, redirects, and connection failures are all errors, not silent fallbacks.
 5. Review results and request one expiring, single-use approval per lead for a future export/contact workflow.
-6. Export locally, only for leads with a non-expired, non-consumed approval decided by that approver. The approval is consumed only once the file has actually been written — a failed write never burns it. **An approved record never sends a message.**
+6. Export locally, only for leads with a non-expired, non-consumed approval decided by that approver. The approval is consumed only once the file has actually been written — a failed write never burns it. Export requires a new destination path; existing files are never overwritten. **An approved record never sends a message.**
 
 See [the public architecture](docs/architecture.md).
 
