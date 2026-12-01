@@ -89,7 +89,7 @@ def test_cli_export_leaves_no_file_when_consume_loses_a_race(tmp_path):
         assert _run(db, "export", "--approval-id", approval, "--approver", "alice", "--out", str(out)) == 2
     assert not out.exists(), "a reported export failure must never leave a file on disk"
     # no stray .tmp file left behind either
-    assert list(tmp_path.glob("race.csv.*.tmp")) == []
+    assert list(tmp_path.glob(".leadflow-*.tmp")) == []
 
 def test_cli_commands_and_remote_success(tmp_path):
     from leadflow.ai import RemoteJSONProvider, AIResult
@@ -112,3 +112,39 @@ def test_cli_commands_and_remote_success(tmp_path):
         lead = __import__("leadflow.core", fromlist=["Lead"]).Lead("A")
         result = RemoteJSONProvider("https://allowed.test","m","k").classify(lead)
         assert result.provider == "remote"
+
+
+def test_export_preserves_existing_destination_and_approval(tmp_path):
+    from leadflow.core import Store
+    db = tmp_path/"x.db"
+    with sqlite3.connect(db): pass
+    s = Store(db)
+    ident, _ = s.add({"company":"Acme"})
+    approval = s.request_approval(ident,"export")
+    s.decide(approval,True,"alice")
+    s.close()
+    out = tmp_path/"existing.csv"
+    out.write_bytes(b"original content")
+    assert _run(db,"export","--approval-id",approval,"--approver","alice","--out",str(out)) == 2
+    assert out.read_bytes() == b"original content"
+    with sqlite3.connect(db) as conn:
+        assert conn.execute("SELECT consumed_at FROM approvals WHERE id=?",(approval,)).fetchone()[0] is None
+    assert not list(tmp_path.glob(".leadflow-*.tmp"))
+    assert _run(db,"export","--approval-id",approval,"--approver","alice","--out",str(tmp_path/"new.csv")) == 0
+
+
+def test_export_cleans_temp_on_publish_failure(tmp_path):
+    from leadflow.core import Store
+    db = tmp_path/"x.db"
+    s = Store(db)
+    ident, _ = s.add({"company":"Acme"})
+    approval = s.request_approval(ident,"export")
+    s.decide(approval,True,"alice")
+    s.close()
+    out = tmp_path/"new.csv"
+    with patch("leadflow.cli.os.link",side_effect=OSError("publish failed")):
+        assert _run(db,"export","--approval-id",approval,"--approver","alice","--out",str(out)) == 2
+    assert not out.exists()
+    assert not list(tmp_path.glob(".leadflow-*.tmp"))
+    with sqlite3.connect(db) as conn:
+        assert conn.execute("SELECT consumed_at FROM approvals WHERE id=?",(approval,)).fetchone()[0] is None
