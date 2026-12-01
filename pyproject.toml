@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "leadflow-automation"
+version = "0.1.0"
+description = "Human-approved, local-first B2B lead workflow automation"
+readme = "README.md"
+requires-python = ">=3.11"
+license = {text = "MIT"}
+authors = [{name = "Santiago Feliu"}]
+keywords = ["lead-management", "sales-automation", "privacy", "human-in-the-loop"]
+classifiers = ["Programming Language :: Python :: 3", "License :: OSI Approved :: MIT License"]
+
+[project.scripts]
+leadflow = "leadflow.cli:main"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
