@@ -42,7 +42,7 @@ def main() -> int:
    print(json.dumps({'exported':len(rows),'path':str(out)}))
   elif args.cmd=='request-approval': print(json.dumps({'approval_id':store.request_approval(args.lead_id,args.action)}))
   else: store.decide(args.approval_id,args.approve,args.approver); print(json.dumps({'approved':args.approve}))
- except (ValidationError,AIProviderError,FileNotFoundError,json.JSONDecodeError,csv.Error,OSError,sqlite3.Error) as exc:
+ except (ValidationError,AIProviderError,FileNotFoundError,json.JSONDecodeError,UnicodeError,csv.Error,OSError,sqlite3.Error) as exc:
   print(f'error: {exc}',file=sys.stderr)
   if args.debug: raise
   return 2
